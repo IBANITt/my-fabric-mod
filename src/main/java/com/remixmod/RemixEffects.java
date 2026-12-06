@@ -89,7 +89,7 @@ public final class RemixEffects {
 					}
 				}));
 
-		ALL.add(new RemixEffect("storm", "Гроза", "Молнии бьют рядом, от грома кружится голова", 0xF9E26B, Items.LIGHTNING_ROD, true)
+		ALL.add(new RemixEffect("storm", "Гроза", "Молнии бьют рядом, от грома кружится голова", 0xF9E26B, Items.TRIDENT, true)
 				.behavior((target, second) -> {
 					if (second % 15 == 0 && target.level() instanceof ServerLevel level) {
 						LightningBolt bolt = EntityTypes.LIGHTNING_BOLT.create(level, EntitySpawnReason.TRIGGERED);

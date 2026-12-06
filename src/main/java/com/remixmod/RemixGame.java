@@ -6,8 +6,11 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 
+import net.minecraft.ChatFormatting;
 import net.minecraft.advancements.AdvancementHolder;
+import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -15,6 +18,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
 
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
@@ -28,6 +32,10 @@ public final class RemixGame {
 
 	/** Строка рейтинга. */
 	private record Entry(UUID id, String name, int score, boolean npc) {
+	}
+
+	/** Блок, поставленный эффектом (паутина): убирается, когда эффект заканчивается. */
+	private record TrackedBlock(ServerLevel level, BlockPos pos) {
 	}
 
 	private static final String NPC_NAME = "Тест-NPC";
@@ -55,6 +63,7 @@ public final class RemixGame {
 
 	private static List<Entry> board = new ArrayList<>();
 	private static final List<UUID> spawned = new ArrayList<>();
+	private static final List<TrackedBlock> trackedBlocks = new ArrayList<>();
 
 	private RemixGame() {
 	}
@@ -80,6 +89,7 @@ public final class RemixGame {
 		npcScore = 0;
 		board = new ArrayList<>();
 		spawned.clear();
+		trackedBlocks.clear();
 	}
 
 	public static void shutdown(MinecraftServer stoppingServer) {
@@ -188,8 +198,16 @@ public final class RemixGame {
 		leaderIsNpc = leader.npc();
 		leaderName = leader.name();
 
-		broadcast(players, "=== Проверка прогресса ===");
-		broadcast(players, "Лидер: " + leaderName + " (" + top + " очк.)" + (tied.size() > 1 ? ", при равенстве лидер выбран случайно" : ""));
+		broadcast(players, Component.literal("=== Проверка прогресса ===").withStyle(ChatFormatting.LIGHT_PURPLE, ChatFormatting.BOLD));
+		MutableComponent leaderMessage = Component.literal("Лидер: ").withStyle(ChatFormatting.GOLD)
+				.append(Component.literal(leaderName).withStyle(ChatFormatting.AQUA, ChatFormatting.BOLD))
+				.append(Component.literal(" (" + top + " очк.)" + (tied.size() > 1 ? ", при равенстве лидер выбран случайно" : "")).withStyle(ChatFormatting.GRAY));
+		broadcast(players, leaderMessage);
+
+		Entity leaderEntity = leaderIsNpc ? findNpc(srv) : findPlayer(players, leaderId);
+		if (leaderEntity != null) {
+			RemixFx.leaderBurst(leaderEntity);
+		}
 
 		if (targets(srv, players).isEmpty()) {
 			broadcast(players, "Других участников нет, эффект некому накладывать. Для проверки включите NPC: /remix npc on");
@@ -205,7 +223,8 @@ public final class RemixGame {
 		} else {
 			phase = Phase.CHOOSING;
 			choiceSecondsLeft = cfg.choiceTimeoutSeconds;
-			broadcast(players, leaderName + " выбирает эффект для остальных...");
+			broadcast(players, Component.literal(leaderName).withStyle(ChatFormatting.AQUA, ChatFormatting.BOLD)
+					.append(Component.literal(" выбирает эффект для остальных...").withStyle(ChatFormatting.GRAY)));
 			ServerPlayer leaderPlayer = findPlayer(players, leaderId);
 			if (leaderPlayer != null) {
 				sendOpen(leaderPlayer);
@@ -241,7 +260,21 @@ public final class RemixGame {
 		activeSeconds = 0;
 		phase = Phase.RUNNING;
 		offered = new ArrayList<>();
-		broadcast(players, by + " выбрал эффект «" + effect.name() + "»: " + effect.description() + ". Действует до следующей проверки.");
+
+		MutableComponent message = Component.literal(by).withStyle(ChatFormatting.AQUA, ChatFormatting.BOLD)
+				.append(Component.literal(" выбрал эффект ").withStyle(ChatFormatting.WHITE))
+				.append(effect.coloredName())
+				.append(Component.literal(": " + effect.description() + ".").withColor(effect.rgb()))
+				.append(Component.literal(" Действует до следующей проверки.").withStyle(ChatFormatting.GRAY));
+		broadcast(players, message);
+
+		for (LivingEntity victim : targets(srv, players)) {
+			RemixFx.victimBurst(victim, effect.negative());
+		}
+
+		for (ServerPlayer player : players) {
+			ServerPlayNetworking.send(player, new RemixNet.PopupPayload(effect.id(), by, player.getUUID().equals(leaderId)));
+		}
 	}
 
 	/** Принудительно включить эффект (команда /remix effect set). */
@@ -391,7 +424,6 @@ public final class RemixGame {
 		npc.setPos(anchor.getX() + dx / length * 2.5, anchor.getY(), anchor.getZ() + dz / length * 2.5);
 		npc.setCustomName(Component.literal(NPC_NAME));
 		npc.setCustomNameVisible(true);
-		npc.setInvulnerable(true);
 		level.addFreshEntity(npc);
 		npcId = npc.getUUID();
 	}
@@ -448,10 +480,15 @@ public final class RemixGame {
 		spawned.add(entity.getUUID());
 	}
 
+	public static int trackedBlockCount() {
+		return trackedBlocks.size();
+	}
+
+	public static void trackBlock(ServerLevel level, BlockPos pos) {
+		trackedBlocks.add(new TrackedBlock(level, pos));
+	}
+
 	private static void discardSpawned(MinecraftServer srv) {
-		if (spawned.isEmpty()) {
-			return;
-		}
 		for (UUID id : spawned) {
 			for (ServerLevel level : srv.getAllLevels()) {
 				Entity entity = level.getEntity(id);
@@ -461,6 +498,13 @@ public final class RemixGame {
 			}
 		}
 		spawned.clear();
+
+		for (TrackedBlock tracked : trackedBlocks) {
+			if (tracked.level().getBlockState(tracked.pos()).is(Blocks.COBWEB)) {
+				tracked.level().setBlock(tracked.pos(), Blocks.AIR.defaultBlockState(), 3);
+			}
+		}
+		trackedBlocks.clear();
 	}
 
 	// ------------------------------------------------------------------ сообщения и пакеты
@@ -474,37 +518,35 @@ public final class RemixGame {
 	}
 
 	private static void sendState(List<ServerPlayer> players) {
-		String line;
-		String detail;
-		if (phase == Phase.CHOOSING) {
-			line = "Выбирает эффект: " + leaderName + " (" + Math.max(choiceSecondsLeft, 0) + " с)";
-			detail = "";
-		} else if (active != null) {
-			line = "Эффект: " + active.name();
-			detail = active.description() + " (выбрал: " + activeBy + ")";
-		} else {
-			line = "Эффект: нет";
-			detail = "";
-		}
+		int phaseCode = phase == Phase.CHOOSING ? 1 : (active != null ? 2 : 0);
+		String effectId = active != null ? active.id() : "";
+		String by = phase == Phase.CHOOSING ? leaderName : activeBy;
 
-		List<String> ranking = new ArrayList<>();
-		int place = 1;
+		RemixNet.StatePayload state = new RemixNet.StatePayload(Math.max(secondsLeft, 0), paused, phaseCode, effectId, by, Math.max(choiceSecondsLeft, 0));
+
+		List<String> names = new ArrayList<>();
+		List<Integer> scoreList = new ArrayList<>();
 		for (Entry entry : board) {
-			ranking.add(place + ". " + entry.name() + ": " + entry.score());
-			place++;
+			names.add(entry.name());
+			scoreList.add(entry.score());
 		}
+		RemixNet.RankingPayload ranking = new RemixNet.RankingPayload(names, scoreList);
 
-		RemixNet.StatePayload payload = new RemixNet.StatePayload(Math.max(secondsLeft, 0), paused, line, detail, ranking);
 		for (ServerPlayer player : players) {
-			ServerPlayNetworking.send(player, payload);
+			ServerPlayNetworking.send(player, state);
+			ServerPlayNetworking.send(player, ranking);
+		}
+	}
+
+	private static void broadcast(List<ServerPlayer> players, Component body) {
+		MutableComponent message = Component.literal("[Remix] ").withStyle(ChatFormatting.LIGHT_PURPLE).append(body);
+		for (ServerPlayer player : players) {
+			player.sendSystemMessage(message);
 		}
 	}
 
 	private static void broadcast(List<ServerPlayer> players, String text) {
-		Component message = Component.literal("[Remix] " + text);
-		for (ServerPlayer player : players) {
-			player.sendSystemMessage(message);
-		}
+		broadcast(players, Component.literal(text).withStyle(ChatFormatting.GRAY));
 	}
 
 	private static ServerPlayer findPlayer(List<ServerPlayer> players, UUID id) {

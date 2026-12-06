@@ -391,7 +391,6 @@ public final class RemixGame {
 		npc.setPos(anchor.getX() + dx / length * 2.5, anchor.getY(), anchor.getZ() + dz / length * 2.5);
 		npc.setCustomName(Component.literal(NPC_NAME));
 		npc.setCustomNameVisible(true);
-		npc.setInvulnerable(true);
 		level.addFreshEntity(npc);
 		npcId = npc.getUUID();
 	}

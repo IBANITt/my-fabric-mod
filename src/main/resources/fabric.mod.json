@@ -1,0 +1,26 @@
+{
+	"schemaVersion": 1,
+	"id": "remix",
+	"version": "${version}",
+	"name": "Remix",
+	"description": "Каждые N минут игрок с самым большим прогрессом выбирает забавный эффект для остальных.",
+	"authors": [
+		"Remix mod authors"
+	],
+	"license": "MIT",
+	"environment": "*",
+	"entrypoints": {
+		"main": [
+			"com.remixmod.RemixMod"
+		],
+		"client": [
+			"com.remixmod.client.RemixClient"
+		]
+	},
+	"depends": {
+		"fabricloader": ">=0.19.5",
+		"minecraft": "~26.3",
+		"java": ">=25",
+		"fabric-api": "*"
+	}
+}

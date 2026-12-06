@@ -1,0 +1,71 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: checkout repository
+        uses: actions/checkout@v6
+
+      - name: setup jdk
+        uses: actions/setup-java@v5
+        with:
+          java-version: '25'
+          distribution: 'microsoft'
+
+      - name: make gradle wrapper executable
+        run: chmod +x ./gradlew
+
+      - name: build
+        id: build
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          ./gradlew build --no-daemon --console=plain 2>&1 | tee build.log
+
+      - name: upload build artifacts
+        if: steps.build.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          name: Artifacts
+          path: build/libs/
+
+      - name: publish release with the mod jar
+        if: steps.build.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          JAR=$(ls build/libs/*.jar | grep -v -- '-sources' | head -n 1)
+          cp "$JAR" remix-mod.jar
+          gh release delete latest --cleanup-tag --yes || true
+          gh release create latest remix-mod.jar \
+            --target "${{ github.sha }}" \
+            --title "Remix - последняя сборка" \
+            --notes "Скачайте файл remix-mod.jar и положите его в папку mods вместе с Fabric API для Minecraft 26.3."
+
+      - name: publish build log to the ci-logs branch
+        if: always()
+        run: |
+          cp build.log /tmp/build.log || echo "no log" > /tmp/build.log
+          echo "outcome=${{ steps.build.outcome }} sha=${{ github.sha }}" > /tmp/status.txt
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git checkout --orphan ci-logs
+          git rm -rf . -q
+          cp /tmp/build.log build.log
+          cp /tmp/status.txt status.txt
+          git add build.log status.txt
+          git commit -q -m "build log for ${{ github.sha }}"
+          git push -f origin ci-logs
+
+      - name: fail if build failed
+        if: steps.build.outcome == 'failure'
+        run: exit 1

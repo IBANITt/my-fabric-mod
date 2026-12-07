@@ -34,11 +34,13 @@ public class RemixClient implements ClientModInitializer {
 		});
 
 		ClientPlayNetworking.registerGlobalReceiver(RemixNet.OpenChoicePayload.TYPE, (payload, context) -> {
-			if (payload.ids().isEmpty()) {
-				EffectChoiceScreen.closeCurrent();
-			} else {
-				context.client().gui.setScreen(new EffectChoiceScreen(payload.ids()));
-			}
+			context.client().execute(() -> {
+				if (payload.ids().isEmpty()) {
+					EffectChoiceScreen.closeCurrent();
+				} else {
+					context.client().gui.setScreen(new EffectChoiceScreen(payload.ids()));
+				}
+			});
 		});
 
 		HudElementRegistry.attachElementBefore(VanillaHudElements.CHAT, RemixMod.id("hud"), RemixHud::extract);

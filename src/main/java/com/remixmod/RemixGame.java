@@ -19,6 +19,7 @@ import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
@@ -34,8 +35,8 @@ public final class RemixGame {
 	private record Entry(UUID id, String name, int score, boolean npc) {
 	}
 
-	/** Блок, поставленный эффектом (паутина): убирается, когда эффект заканчивается. */
-	private record TrackedBlock(ServerLevel level, BlockPos pos) {
+	/** Временное изменение блока, который нужно восстановить. */
+	private record TrackedBlock(ServerLevel level, BlockPos pos, BlockState original, int restoreAtTick) {
 	}
 
 	private static final String NPC_NAME = "Тест-NPC";
@@ -104,6 +105,7 @@ public final class RemixGame {
 
 	public static void tick(MinecraftServer currentServer) {
 		server = currentServer;
+		restoreExpiredBlocks();
 		if (++tickCounter % 20 != 0) {
 			return;
 		}
@@ -485,7 +487,30 @@ public final class RemixGame {
 	}
 
 	public static void trackBlock(ServerLevel level, BlockPos pos) {
-		trackedBlocks.add(new TrackedBlock(level, pos));
+		trackedBlocks.add(new TrackedBlock(level, pos, Blocks.AIR.defaultBlockState(), Integer.MAX_VALUE));
+	}
+
+	/** Временно убирает блок и автоматически возвращает его через durationTicks. */
+	public static void removeBlockTemporarily(ServerLevel level, BlockPos pos, int durationTicks) {
+		BlockState original = level.getBlockState(pos);
+		if (original.isAir() || level.getBlockEntity(pos) != null) return;
+		if (trackedBlocks.stream().anyMatch(block -> block.level() == level && block.pos().equals(pos))) return;
+		if (level.setBlock(pos, Blocks.AIR.defaultBlockState(), 3)) {
+			trackedBlocks.add(new TrackedBlock(level, pos, original, tickCounter + Math.max(1, durationTicks)));
+		}
+	}
+
+	private static void restoreExpiredBlocks() {
+		var iterator = trackedBlocks.iterator();
+		while (iterator.hasNext()) {
+			TrackedBlock tracked = iterator.next();
+			if (tracked.restoreAtTick() <= tickCounter) {
+				if (tracked.level().getBlockState(tracked.pos()).isAir()) {
+					tracked.level().setBlock(tracked.pos(), tracked.original(), 3);
+				}
+				iterator.remove();
+			}
+		}
 	}
 
 	private static void discardSpawned(MinecraftServer srv) {
@@ -500,7 +525,9 @@ public final class RemixGame {
 		spawned.clear();
 
 		for (TrackedBlock tracked : trackedBlocks) {
-			if (tracked.level().getBlockState(tracked.pos()).is(Blocks.COBWEB)) {
+			if (tracked.level().getBlockState(tracked.pos()).isAir()) {
+				tracked.level().setBlock(tracked.pos(), tracked.original(), 3);
+			} else if (tracked.original().isAir() && tracked.level().getBlockState(tracked.pos()).is(Blocks.COBWEB)) {
 				tracked.level().setBlock(tracked.pos(), Blocks.AIR.defaultBlockState(), 3);
 			}
 		}

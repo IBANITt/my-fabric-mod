@@ -10,6 +10,7 @@ import com.remixmod.RemixNet;
 
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
@@ -38,6 +39,20 @@ public class EffectChoiceScreen extends Screen {
 	@Override
 	protected void init() {
 		current = this;
+		// Реальные GUI-кнопки находятся поверх слотов. Их фон перекрывается
+		// отрисовкой сундука, но обработка клика остаётся стандартной для Minecraft.
+		for (int i = 0; i < ids.size(); i++) {
+			final int index = i;
+			addRenderableWidget(Button.builder(Component.empty(), button -> choose(index))
+					.bounds(slotX(i), slotY(), SLOT, SLOT)
+					.build());
+		}
+	}
+
+	private void choose(int index) {
+		if (index < 0 || index >= ids.size()) return;
+		ClientPlayNetworking.send(new RemixNet.ChoosePayload(ids.get(index)));
+		onClose();
 	}
 
 	private int panelLeft() {
@@ -134,19 +149,6 @@ public class EffectChoiceScreen extends Screen {
 		}
 
 		graphics.centeredText(this.font, "Наведите на предмет, чтобы прочитать описание. Клик — выбрать.", this.width / 2, top + PANEL_HEIGHT + 8, 0xFFFFFFFF);
-	}
-
-	@Override
-	public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
-		if (event.button() == 0) {
-			int index = slotAt(event.x(), event.y());
-			if (index >= 0) {
-				ClientPlayNetworking.send(new RemixNet.ChoosePayload(ids.get(index)));
-				this.onClose();
-				return true;
-			}
-		}
-		return super.mouseClicked(event, doubleClick);
 	}
 
 	@Override

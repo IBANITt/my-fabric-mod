@@ -60,12 +60,18 @@ public final class RemixEffects {
 		return new double[] {target.getX() + Math.cos(angle) * distance, target.getZ() + Math.sin(angle) * distance};
 	}
 
-	/** Резкий толчок: горизонтально в случайную сторону с силой power и вверх на up. */
-	private static void shove(Entity target, double power, double up) {
-		ThreadLocalRandom random = ThreadLocalRandom.current();
-		double angle = random.nextDouble() * Math.PI * 2.0;
-		target.setDeltaMovement(Math.cos(angle) * power, up, Math.sin(angle) * power);
-		target.hurtMarked = true;
+	/** Резкий рывок в случайную сторону на distance блоков (если там свободно). */
+	private static void shove(Entity target, double distance) {
+		if (!(target.level() instanceof ServerLevel level)) {
+			return;
+		}
+		double angle = ThreadLocalRandom.current().nextDouble() * Math.PI * 2.0;
+		double x = target.getX() + Math.cos(angle) * distance;
+		double z = target.getZ() + Math.sin(angle) * distance;
+		BlockPos pos = BlockPos.containing(x, target.getY(), z);
+		if (isAir(level, pos) && isAir(level, pos.above())) {
+			target.teleportTo(x, target.getY(), z);
+		}
 	}
 
 	/** Убирает блоки под ногами: квадрат radius вокруг, layers слоёв вниз. Блоки вернутся через lifetime секунд. */
@@ -140,14 +146,12 @@ public final class RemixEffects {
 		ALL.add(new RemixEffect("catapult", "Катапульта", "Каждые 2 секунды вас подбрасывает в небо", 0x7ED957, Items.SLIME_BLOCK, true)
 				.behavior((target, second) -> {
 					if (second % 2 == 0) {
-						ThreadLocalRandom random = ThreadLocalRandom.current();
-						target.setDeltaMovement((random.nextDouble() - 0.5) * 0.8, 0.8, (random.nextDouble() - 0.5) * 0.8);
-						target.hurtMarked = true;
+						RemixEffect.give(target, MobEffects.LEVITATION, 14, 7);
 					}
 				}));
 
 		ALL.add(new RemixEffect("shove", "Тычки", "Каждую секунду кто-то невидимый сильно толкает вас", 0xE67E22, Items.IRON_BOOTS, true)
-				.behavior((target, second) -> shove(target, 0.9, 0.25)));
+				.behavior((target, second) -> shove(target, 2.0)));
 
 		ALL.add(new RemixEffect("spin", "Вертушка", "Каждую секунду камера резко разворачивается в случайную сторону", 0x00BCD4, Items.COMPASS, true)
 				.behavior((target, second) -> {
@@ -246,7 +250,7 @@ public final class RemixEffects {
 							bolt.setVisualOnly(true);
 							level.addFreshEntity(bolt);
 							target.setRemainingFireTicks(40);
-							shove(target, 0.7, 0.35);
+							shove(target, 2.5);
 						}
 					}
 				}));

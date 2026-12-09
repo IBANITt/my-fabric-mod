@@ -10,9 +10,8 @@ import com.remixmod.RemixNet;
 
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.client.input.MouseButtonEvent;
+import net.minecraft.client.gui.components.Button;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.ItemStack;
 
@@ -39,20 +38,17 @@ public class EffectChoiceScreen extends Screen {
 	@Override
 	protected void init() {
 		current = this;
-		// Реальные GUI-кнопки находятся поверх слотов. Их фон перекрывается
-		// отрисовкой сундука, но обработка клика остаётся стандартной для Minecraft.
-		for (int i = 0; i < ids.size(); i++) {
-			final int index = i;
-			addRenderableWidget(Button.builder(Component.empty(), button -> choose(index))
-					.bounds(slotX(i), slotY(), SLOT, SLOT)
-					.build());
-		}
-	}
 
-	private void choose(int index) {
-		if (index < 0 || index >= ids.size()) return;
-		ClientPlayNetworking.send(new RemixNet.ChoosePayload(ids.get(index)));
-		onClose();
+		// Настоящие (невидимые) кнопки поверх слотов — клики обрабатывает сам Minecraft
+		for (int i = 0; i < ids.size(); i++) {
+			final String id = ids.get(i);
+			Button button = Button.builder(Component.empty(), b -> {
+				ClientPlayNetworking.send(new RemixNet.ChoosePayload(id));
+				this.onClose();
+			}).bounds(slotX(i), slotY(), SLOT, SLOT).build();
+			button.setAlpha(0.0F);
+			this.addRenderableWidget(button);
+		}
 	}
 
 	private int panelLeft() {

@@ -30,8 +30,9 @@ public final class RemixHud {
 	private static final int RED = 0xFFFF5555;
 	private static final int GREEN = 0xFF55FF55;
 
-	private static final int LEFT_WIDTH = 190;
-	private static final int ROW = 11;
+	private static final int LEFT_MIN_WIDTH = 105;
+	private static final int LEFT_MAX_WIDTH = 170;
+	private static final int ROW = 10;
 
 	private RemixHud() {
 	}
@@ -115,37 +116,35 @@ public final class RemixHud {
 				? plain("Пауза " + formatTime(left), 0xFFAA00)
 				: plain(formatTime(left), 0xFFFFFF);
 
-		int textWidth = LEFT_WIDTH - 16;
 		List<Component> rows = new ArrayList<>();
 
 		if (phase == 2 && effect != null) {
 			rows.add(Component.literal("Выбрал: ").withColor(0xAAAAAA).append(bold(RemixClientState.byName, 0x55FFFF)));
-			rows.add(bold(effect.typeLabel(), effect.negative() ? 0xFF5555 : 0x55FF55));
-			for (String line : wrap(font, effect.description(), textWidth)) {
-				rows.add(plain(line, 0xE0E0E0));
-			}
 		} else if (phase == 1) {
 			rows.add(Component.literal("Выбирает: ").withColor(0xAAAAAA).append(bold(RemixClientState.byName, 0x55FFFF)));
-			rows.add(Component.literal("Осталось на выбор: ").withColor(0xAAAAAA).append(bold(RemixClientState.choiceSeconds + " с", 0xFFFF55)));
-			for (String line : wrap(font, "Лидер выбирает эффект для остальных игроков.", textWidth)) {
-				rows.add(plain(line, 0xAAAAAA));
-			}
+			rows.add(Component.literal("Осталось: ").withColor(0xAAAAAA).append(bold(RemixClientState.choiceSeconds + " с", 0xFFFF55)));
 		} else {
-			rows.add(plain("До следующей проверки прогресса", 0xAAAAAA));
-			rows.add(plain("Эффект пока не выбран", 0x888899));
+			rows.add(plain("До следующей проверки", 0xAAAAAA));
 		}
 
-		int x = 6;
-		int y = 6;
-		int h = 7 + 13 + rows.size() * ROW + 7;
-		panel(graphics, x, y, LEFT_WIDTH, h, accent);
-
-		graphics.text(font, title, x + 8, y + 7, WHITE, true);
-		graphics.text(font, time, x + LEFT_WIDTH - 8 - font.width(time), y + 7, WHITE, true);
-
-		int rowY = y + 7 + 13;
+		// ширина по содержимому, но компактная
+		int width = font.width(title) + font.width(time) + 22;
 		for (Component row : rows) {
-			graphics.text(font, row, x + 8, rowY, WHITE, true);
+			width = Math.max(width, font.width(row) + 12);
+		}
+		width = Math.max(LEFT_MIN_WIDTH, Math.min(width, LEFT_MAX_WIDTH));
+
+		int x = 4;
+		int y = 4;
+		int h = 5 + 11 + rows.size() * ROW + 5;
+		panel(graphics, x, y, width, h, accent);
+
+		graphics.text(font, title, x + 5, y + 5, WHITE, true);
+		graphics.text(font, time, x + width - 5 - font.width(time), y + 5, WHITE, true);
+
+		int rowY = y + 5 + 11;
+		for (Component row : rows) {
+			graphics.text(font, row, x + 5, rowY, WHITE, true);
 			rowY += ROW;
 		}
 	}
@@ -162,34 +161,33 @@ public final class RemixHud {
 
 		String myName = Minecraft.getInstance().player != null ? Minecraft.getInstance().player.getName().getString() : "";
 
-		int w = 130;
+		int w = 80;
 		for (int i = 0; i < count; i++) {
-			int rowWidth = font.width((i + 1) + ". " + names.get(i)) + font.width(String.valueOf(scores.get(i))) + 28;
+			int rowWidth = font.width((i + 1) + ". " + names.get(i)) + font.width(String.valueOf(scores.get(i))) + 22;
 			w = Math.max(w, rowWidth);
 		}
-		w = Math.min(w, 220);
+		w = Math.min(w, 160);
 
-		int h = 7 + 13 + count * ROW + 7;
-		int x = graphics.guiWidth() - w - 6;
-		int y = 6;
+		int h = 5 + 11 + count * ROW + 5;
+		int x = graphics.guiWidth() - w - 4;
+		int y = 4;
 		panel(graphics, x, y, w, h, PINK);
 
-		graphics.text(font, bold("Рейтинг", 0xFFD700), x + 8, y + 7, WHITE, true);
+		graphics.text(font, bold("Рейтинг", 0xFFD700), x + 5, y + 5, WHITE, true);
 		String hint = "очки";
-		graphics.text(font, hint, x + w - 8 - font.width(hint), y + 7, GRAY, true);
-		graphics.fill(x + 8, y + 18, x + w - 8, y + 19, 0x40FFFFFF);
+		graphics.text(font, hint, x + w - 5 - font.width(hint), y + 5, GRAY, true);
 
-		int rowY = y + 7 + 13;
+		int rowY = y + 5 + 11;
 		for (int i = 0; i < count; i++) {
 			String name = names.get(i);
 			int color = i == 0 ? GOLD : (name.equals(myName) ? CYAN : WHITE);
 			String place = (i + 1) + ".";
 
-			graphics.text(font, place, x + 8, rowY, GRAY, true);
-			graphics.text(font, name, x + 8 + font.width("10.") + 3, rowY, color, true);
+			graphics.text(font, place, x + 5, rowY, GRAY, true);
+			graphics.text(font, name, x + 5 + font.width("10.") + 2, rowY, color, true);
 
 			String score = String.valueOf(scores.get(i));
-			graphics.text(font, score, x + w - 8 - font.width(score), rowY, color, true);
+			graphics.text(font, score, x + w - 5 - font.width(score), rowY, color, true);
 			rowY += ROW;
 		}
 	}

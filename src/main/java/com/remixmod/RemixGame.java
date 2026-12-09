@@ -2,6 +2,7 @@ package com.remixmod;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.Iterator;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
@@ -35,9 +36,11 @@ public final class RemixGame {
 	private record Entry(UUID id, String name, int score, boolean npc) {
 	}
 
-	/** Временное изменение блока, который нужно восстановить. */
-	private record TrackedBlock(ServerLevel level, BlockPos pos, BlockState original, int restoreAtTick) {
+	/** Блок, изменённый эффектом: возвращается на место через время или когда эффект заканчивается. */
+	private record TrackedBlock(ServerLevel level, BlockPos pos, BlockState original, BlockState replacement, int restoreAtSecond) {
 	}
+
+	private static final int MAX_TRACKED_BLOCKS = 3500;
 
 	private static final String NPC_NAME = "Тест-NPC";
 
@@ -105,7 +108,6 @@ public final class RemixGame {
 
 	public static void tick(MinecraftServer currentServer) {
 		server = currentServer;
-		restoreExpiredBlocks();
 		if (++tickCounter % 20 != 0) {
 			return;
 		}
@@ -124,6 +126,8 @@ public final class RemixGame {
 
 	private static void secondTick(MinecraftServer srv, List<ServerPlayer> players) {
 		secondCounter++;
+		restoreExpiredBlocks();
+		pruneSpawned(srv);
 		RemixConfig cfg = RemixConfig.get();
 		if (secondsLeft < 0) {
 			secondsLeft = cfg.intervalMinutes * 60;
@@ -482,32 +486,66 @@ public final class RemixGame {
 		spawned.add(entity.getUUID());
 	}
 
+	/** Забывает сущности, которых уже нет в мире (убиты или исчезли сами). */
+	private static void pruneSpawned(MinecraftServer srv) {
+		spawned.removeIf(id -> {
+			for (ServerLevel level : srv.getAllLevels()) {
+				Entity entity = level.getEntity(id);
+				if (entity != null && !entity.isRemoved()) {
+					return false;
+				}
+			}
+			return true;
+		});
+	}
+
 	public static int trackedBlockCount() {
 		return trackedBlocks.size();
 	}
 
-	public static void trackBlock(ServerLevel level, BlockPos pos) {
-		trackedBlocks.add(new TrackedBlock(level, pos, Blocks.AIR.defaultBlockState(), Integer.MAX_VALUE));
+	/** Убирает блок (ставит воздух) и вернёт его через lifetimeSeconds секунд или когда эффект закончится. */
+	public static boolean vanishBlock(ServerLevel level, BlockPos pos, int lifetimeSeconds) {
+		if (trackedBlocks.size() >= MAX_TRACKED_BLOCKS || pos.getY() <= level.getMinY() + 1) {
+			return false;
+		}
+		BlockState state = level.getBlockState(pos);
+		if (state.isAir() || state.hasBlockEntity() || !state.getFluidState().isEmpty() || state.getDestroySpeed(level, pos) < 0.0F) {
+			return false;
+		}
+		BlockState air = Blocks.AIR.defaultBlockState();
+		level.setBlock(pos, air, 2);
+		trackedBlocks.add(new TrackedBlock(level, pos.immutable(), state, air, secondCounter + lifetimeSeconds));
+		return true;
 	}
 
-	/** Временно убирает блок и автоматически возвращает его через durationTicks. */
-	public static void removeBlockTemporarily(ServerLevel level, BlockPos pos, int durationTicks) {
-		BlockState original = level.getBlockState(pos);
-		if (original.isAir() || level.getBlockEntity(pos) != null) return;
-		if (trackedBlocks.stream().anyMatch(block -> block.level() == level && block.pos().equals(pos))) return;
-		if (level.setBlock(pos, Blocks.AIR.defaultBlockState(), 3)) {
-			trackedBlocks.add(new TrackedBlock(level, pos, original, tickCounter + Math.max(1, durationTicks)));
+	/** Временно ставит блок на место воздуха. */
+	public static boolean placeTemporary(ServerLevel level, BlockPos pos, BlockState replacement, int lifetimeSeconds) {
+		if (trackedBlocks.size() >= MAX_TRACKED_BLOCKS) {
+			return false;
+		}
+		BlockState state = level.getBlockState(pos);
+		if (!state.isAir()) {
+			return false;
+		}
+		level.setBlock(pos, replacement, 2);
+		trackedBlocks.add(new TrackedBlock(level, pos.immutable(), state, replacement, secondCounter + lifetimeSeconds));
+		return true;
+	}
+
+	private static void restoreBlock(TrackedBlock tracked) {
+		BlockState current = tracked.level().getBlockState(tracked.pos());
+		// если игрок успел поставить на это место что-то своё — не трогаем
+		if (current.is(tracked.replacement().getBlock())) {
+			tracked.level().setBlock(tracked.pos(), tracked.original(), 3);
 		}
 	}
 
 	private static void restoreExpiredBlocks() {
-		var iterator = trackedBlocks.iterator();
+		Iterator<TrackedBlock> iterator = trackedBlocks.iterator();
 		while (iterator.hasNext()) {
 			TrackedBlock tracked = iterator.next();
-			if (tracked.restoreAtTick() <= tickCounter) {
-				if (tracked.level().getBlockState(tracked.pos()).isAir()) {
-					tracked.level().setBlock(tracked.pos(), tracked.original(), 3);
-				}
+			if (tracked.restoreAtSecond() <= secondCounter) {
+				restoreBlock(tracked);
 				iterator.remove();
 			}
 		}
@@ -524,12 +562,9 @@ public final class RemixGame {
 		}
 		spawned.clear();
 
-		for (TrackedBlock tracked : trackedBlocks) {
-			if (tracked.level().getBlockState(tracked.pos()).isAir()) {
-				tracked.level().setBlock(tracked.pos(), tracked.original(), 3);
-			} else if (tracked.original().isAir() && tracked.level().getBlockState(tracked.pos()).is(Blocks.COBWEB)) {
-				tracked.level().setBlock(tracked.pos(), Blocks.AIR.defaultBlockState(), 3);
-			}
+		// возвращаем все изменённые блоки в обратном порядке
+		for (int i = trackedBlocks.size() - 1; i >= 0; i--) {
+			restoreBlock(trackedBlocks.get(i));
 		}
 		trackedBlocks.clear();
 	}
